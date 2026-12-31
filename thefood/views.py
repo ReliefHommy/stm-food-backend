@@ -5,12 +5,13 @@ from reportlab.lib.pagesizes import A4
 from io import BytesIO
 from django.http import FileResponse, Http404
 from rest_framework.permissions import IsAuthenticated
-from rest_framework import viewsets, generics,permissions, status
+from rest_framework import viewsets, generics,permissions, status, serializers
+from rest_framework.throttling import AnonRateThrottle
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.decorators import action
-from .models import Product, Order, Category, StoreLocation, UserProfile,PartnerStore, Blog, Recipe
+from .models import Product, Order, Category, StoreLocation, UserProfile,PartnerStore, Blog, Recipe, NewsletterSignup
 from .serializers import ProductSerializer, OrderCreateSerializer, OrderSerializer, CategorySerializer, StoreLocationSerializer,UserProfileSerializer,StoreProfileSerializer,PartnerStorePublicSerializer, BlogSerializer, RecipeSerializer, IngredientSerializer
 
 
@@ -321,3 +322,26 @@ class OrderDetailAPIView(APIView):
 
 
         
+
+#newsletter signup (landing-page "Notify Me" form)
+class NewsletterSignupThrottle(AnonRateThrottle):
+    # Public, unauthenticated endpoint: cap signups per client IP.
+    rate = '5/hour'
+
+
+class NewsletterSignupView(APIView):
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+    throttle_classes = [NewsletterSignupThrottle]
+
+    def post(self, request):
+        field = serializers.EmailField(max_length=254)
+        try:
+            email = field.run_validation(request.data.get('email')).strip().lower()
+        except serializers.ValidationError:
+            return Response({'email': ['Enter a valid email address.']}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Same response whether new or already subscribed, so the endpoint
+        # can't be used to check which emails are on the list.
+        NewsletterSignup.objects.get_or_create(email=email)
+        return Response({'detail': 'Subscribed.'}, status=status.HTTP_201_CREATED)
