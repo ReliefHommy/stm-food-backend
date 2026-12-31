@@ -3,7 +3,8 @@ from rest_framework.test import APITestCase
 from django.urls import reverse
 from rest_framework import status
 from django.contrib.auth import get_user_model
-from .models import Category, PartnerStore, StoreLocation, Product, Recipe, Ingredient, RecipeIngredient
+from .models import Category, PartnerStore, StoreLocation, Product, Recipe, Ingredient, RecipeIngredient, NewsletterSignup
+from django.core.cache import cache
 
 
 class CategoryAPITests(APITestCase):
@@ -187,3 +188,38 @@ class RecipeAPITests(APITestCase):
         self.assertEqual([p['title'] for p in by_slug['lime']['products']], ['Fresh Lime'])
         self.assertEqual(by_slug['thaibasilika']['products'], [])
         self.assertEqual(by_slug['ris']['products'], [])
+
+
+class NewsletterSignupAPITests(APITestCase):
+    def setUp(self):
+        cache.clear()  # reset the per-IP throttle between tests
+        self.url = reverse('newsletter-signup')
+
+    def test_signup_creates_row(self):
+        resp = self.client.post(self.url, {'email': 'Fan@Example.com'}, format='json')
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(NewsletterSignup.objects.filter(email='fan@example.com').exists())
+
+    def test_duplicate_signup_is_idempotent(self):
+        self.client.post(self.url, {'email': 'fan@example.com'}, format='json')
+        resp = self.client.post(self.url, {'email': 'FAN@example.com'}, format='json')
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(NewsletterSignup.objects.count(), 1)
+
+    def test_invalid_email_rejected(self):
+        for bad in ['not-an-email', '', None]:
+            resp = self.client.post(self.url, {'email': bad}, format='json')
+            self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(NewsletterSignup.objects.count(), 0)
+
+    def test_ignores_bad_auth_header(self):
+        self.client.credentials(HTTP_AUTHORIZATION='Bearer expired-or-garbage')
+        resp = self.client.post(self.url, {'email': 'fan@example.com'}, format='json')
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+
+    def test_throttled_after_five_per_hour(self):
+        for i in range(5):
+            resp = self.client.post(self.url, {'email': f'fan{i}@example.com'}, format='json')
+            self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        resp = self.client.post(self.url, {'email': 'fan5@example.com'}, format='json')
+        self.assertEqual(resp.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
